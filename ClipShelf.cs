@@ -9,6 +9,7 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace ClipShelf {
@@ -250,6 +251,10 @@ namespace ClipShelf {
     sealed class Shelf : Form {
         readonly Archive archive;
         readonly ListBox list = new ListBox();
+        readonly TextBox search = new TextBox { Dock = DockStyle.Fill, AccessibleName = "搜索文字记录" };
+        readonly Button resetSearch = new Button { Text = "×", AccessibleName = "清空搜索", Dock = DockStyle.Right, Width = 30 };
+        Dictionary<Entry,string> matches;
+        CancellationTokenSource pendingSearch;
         readonly ComboBox scope = new ComboBox();
         readonly DateTimePicker date = new DateTimePicker();
         readonly NumericUpDown limit = new NumericUpDown();
@@ -287,10 +292,20 @@ namespace ClipShelf {
             foreach (int height in new[]{54,48,0,46,38}) layout.RowStyles.Add(height == 0 ? new RowStyle(SizeType.Percent,100) : new RowStyle(SizeType.Absolute,height));
             Controls.Add(layout);
             var head = new Panel { Dock = DockStyle.Fill };
-            head.Controls.Add(new Label { Text = Text, Font = titleFont, AutoSize = true, Location = new Point(0,5) });
+            var heading = new Label { Text = Text, Font = titleFont, AutoSize = true, Location = new Point(0,5) };
             var clear = new Button { Text = "清除历史…", Dock = DockStyle.Right, Width = 110 };
             clear.Click += delegate { ClearHistory(); }; var settings = new Button { Text = "快捷键设置", Dock = DockStyle.Right, Width = 110 };
             settings.Click += delegate { EditShortcut(); };
+            var searchBar = new Panel { Dock = DockStyle.Fill, Padding = new Padding(156, 10, 14, 9) };
+            var searchLabel = new Label { Text = "搜索", Width = 46, Dock = DockStyle.Left, TextAlign = ContentAlignment.MiddleLeft };
+            searchBar.Controls.Add(search);
+            searchBar.Controls.Add(resetSearch);
+            searchBar.Controls.Add(searchLabel);
+            resetSearch.Enabled = false;
+            resetSearch.Click += delegate { search.Clear(); search.Focus(); };
+            search.TextChanged += delegate { page = 0; RunSearch(); };
+            searchBar.Controls.Add(heading);
+            head.Controls.Add(searchBar);
             head.Controls.Add(settings); head.Controls.Add(clear); layout.Controls.Add(head,0,0);
             var filters = new FlowLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(0,7,0,0), WrapContents = false };
             scope.DropDownStyle = ComboBoxStyle.DropDownList; scope.Width = 104;
@@ -330,7 +345,7 @@ namespace ClipShelf {
             var foot = new Panel {Dock=DockStyle.Fill, Padding=new Padding(0,8,0,0)};
             var nav = new FlowLayoutPanel {AutoSize=true, Dock=DockStyle.Right, WrapContents=false};
             prev.Text="上一页"; next.Text="下一页"; prev.AutoSize=next.AutoSize=true;
-            count.AutoSize=true; count.Margin = new Padding(4,7,4,0);
+            count.AutoSize=true; count.UseCompatibleTextRendering = true; count.Margin = new Padding(4,7,4,0);
             nav.Controls.Add(prev); nav.Controls.Add(count); nav.Controls.Add(next);
             status.Dock=DockStyle.Fill; status.TextAlign=ContentAlignment.MiddleLeft; status.AutoEllipsis=true; status.ForeColor=muted;
             foot.Controls.Add(status); foot.Controls.Add(nav); layout.Controls.Add(foot,0,3);
@@ -353,10 +368,53 @@ namespace ClipShelf {
             retry.Tick += delegate {CaptureClipboard();};
             RefreshRows();
         }
-        IEnumerable<Entry> Filtered() {
-            return archive.Items.Where(e =>
-                (scope.SelectedIndex == 0 || e.Local.Date == date.Value.Date) &&
+        async void RunSearch() {
+            if (pendingSearch != null) pendingSearch.Cancel();
+            pendingSearch = null;
+            resetSearch.Enabled = search.Text.Length > 0;
+            string query = search.Text.Trim();
+            if (query.Length == 0) {
+                matches = null;
+                RefreshRows();
+                return;
+            }
+            using (var request = new CancellationTokenSource()) {
+                pendingSearch = request;
+                matches = new Dictionary<Entry,string>();
+                RefreshRows();
+                try {
+                    await Task.Delay(150, request.Token);
+                    var entries = archive.Items.Where(e => !e.Picture).ToArray();
+                    var results = await Task.Run(() => FindText(entries, query, request.Token), request.Token);
+                    if (request.IsCancellationRequested) return;
+                    matches = results;
+                    pendingSearch = null;
+                    RefreshRows();
+                } catch (OperationCanceledException) { }
+            }
+        }
+        static Dictionary<Entry,string> FindText(Entry[] entries, string query, CancellationToken token) {
+            var results = new Dictionary<Entry,string>();
+            foreach (var entry in entries) {
+                token.ThrowIfCancellationRequested();
+                string text;
+                try { text = File.ReadAllText(entry.Path); }
+                catch (IOException) { continue; }
+                catch (UnauthorizedAccessException) { continue; }
+                int index = text.IndexOf(query, StringComparison.OrdinalIgnoreCase);
+                if (index < 0) continue;
+                int start = Math.Max(0, index - 10);
+                string excerpt = text.Substring(start, Math.Min(360, text.Length - start));
+                results[entry] = (start > 0 ? "…" : "") + excerpt.Replace('\r',' ').Replace('\n',' ').Replace('\t',' ');
+            }
+            return results;
+        }
+        IEnumerable<Entry> MatchingType() {
+            return archive.Items.Where(e => (matches == null || matches.ContainsKey(e)) &&
                 (allTypes.Checked || e.Picture == picturesOnly.Checked));
+        }
+        IEnumerable<Entry> Filtered() {
+            return MatchingType().Where(e => scope.SelectedIndex == 0 || e.Local.Date == date.Value.Date);
         }
         void PreviewPicture(object sender, MouseEventArgs e) {
             if (e.Button != MouseButtons.Right) return;
@@ -394,7 +452,7 @@ namespace ClipShelf {
                 try {
                     UseWaitCursor = true;
                     int remaining = archive.Relocate(target);
-                    RefreshRows();
+                    RunSearch();
                     status.Text = remaining == 0 ? "已迁移全部历史" : "已迁移，旧位置还保留 " + remaining + " 个文件";
                 } catch (Exception ex) {
                     MessageBox.Show(this, ex.Message, "更改位置失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -411,14 +469,23 @@ namespace ClipShelf {
                 foreach (Preview p in list.Items) p.Dispose();
                 list.Items.Clear();
                 foreach (Entry e in rows.Skip(page*size).Take(size)) {
-                    try { list.Items.Add(Preview.Read(e)); }
+                    try {
+                        var preview = Preview.Read(e);
+                        if (matches != null) preview.Caption = matches[e];
+                        list.Items.Add(preview);
+                    }
                     catch(Exception) { list.Items.Add(new Preview {Entry=e,Caption="无法读取记录",Info=e.Local.ToString()}); }
                 }
             } finally {list.EndUpdate();}
-            prev.Enabled=page>0; next.Enabled=page+1<pages; count.Text=(page+1)+" / "+pages;
+            prev.Enabled=page>0; next.Enabled=page+1<pages; count.Text = (matches == null ? "" : rows.Count + " 条 · ") + (page+1)+" / "+pages;
             empty.Text = allTypes.Checked
                 ? (scope.SelectedIndex == 0 ? "复制文字或图片后，记录会出现在这里。" : "这一天没有记录")
                 : "当前范围内没有" + (picturesOnly.Checked ? "图片" : "文字") + "记录";
+            if (matches != null) {
+
+                empty.Text = picturesOnly.Checked ? "请选择“全部”或“文字”搜索文字记录" :
+                    pendingSearch != null ? "正在搜索…" : "当前范围内没有匹配的文字记录";
+            }
             empty.Visible=rows.Count==0; if(empty.Visible) empty.BringToFront();
         }
         Rectangle DeleteBounds(Rectangle row) {
@@ -479,7 +546,8 @@ namespace ClipShelf {
             string type = allTypes.Checked ? "全部类型" : picturesOnly.Checked ? "仅图片" : "仅文字";
             string range = scope.SelectedIndex == 0 ? "全部日期" : date.Value.ToString("yyyy-MM-dd");
             var current = Filtered().ToList();
-            var typed = archive.Items.Where(e => allTypes.Checked || e.Picture == picturesOnly.Checked).ToList();
+            if (matches != null) type = "搜索匹配的文字";
+            var typed = MatchingType().ToList();
             if (typed.Count == 0) { status.Text = "该类型没有可清除的记录"; return; }
             using (var dialog = new Form { Text = "清除历史", Font = Font, StartPosition = FormStartPosition.CenterParent,
                 ClientSize = new Size(460, 288), FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false,
@@ -561,7 +629,7 @@ namespace ClipShelf {
                     var value=data.GetData(DataFormats.UnicodeText) as string;
                     if(!string.IsNullOrEmpty(value))archive.Save(false,s=>{byte[] bytes=Encoding.UTF8.GetBytes(value);s.Write(bytes,0,bytes.Length);});
                 } else {handled=seq;return;}
-                handled=seq; if (Visible) RefreshRows();
+                handled=seq; if (Visible) RunSearch();
             } catch(ExternalException ex){if(++attempts<10)retry.Start();else Error(ex);}
             catch(Exception ex){Error(ex);}
         }
@@ -627,12 +695,21 @@ namespace ClipShelf {
             if(m.Msg==0x031D){attempts=0;CaptureClipboard();}
             else if(Enabled && ((m.Msg==0x0312 && hotkey && m.WParam.ToInt32()==hotkeyId) || (uint)m.Msg==Program.ShowMessage)) Reveal();
         }
-        void Reveal(){scope.SelectedIndex=0;page=0; RefreshRows(); Show(); WindowState=FormWindowState.Normal; Activate(); list.Focus();}
-        protected override bool ProcessCmdKey(ref Message msg,Keys key){if(key==Keys.Escape){Hide();return true;}return base.ProcessCmdKey(ref msg,key);}
+        void Reveal(){search.Clear();scope.SelectedIndex=0;page=0; RefreshRows(); Show(); WindowState=FormWindowState.Normal; Activate(); list.Focus();}
+        protected override bool ProcessCmdKey(ref Message msg,Keys key){
+            if (key == (Keys.Control | Keys.F)) { search.Focus(); search.SelectAll(); return true; }
+            if (key == Keys.Escape) {
+                if (search.TextLength > 0) search.Clear();
+                else Hide();
+                return true;
+            }
+            return base.ProcessCmdKey(ref msg,key);
+        }
         protected override void OnFormClosing(FormClosingEventArgs e){
             if(!exiting && e.CloseReason==CloseReason.UserClosing){e.Cancel=true; Hide();}base.OnFormClosing(e);
         }
         protected override void Dispose(bool disposing){
+            if (disposing && pendingSearch != null) pendingSearch.Cancel();
             if(disposing){tray.Visible=false;tray.Dispose();retry.Dispose();foreach(Preview p in list.Items)p.Dispose();titleFont.Dispose();metaFont.Dispose();}
             base.Dispose(disposing);
         }
