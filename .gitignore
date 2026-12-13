@@ -1,0 +1,6 @@
+# Only publish reviewed project files.
+*
+!/.gitignore
+!/README.md
+!/ClipShelf.cs
+!/ClipShelf.ico
