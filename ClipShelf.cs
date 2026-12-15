@@ -106,6 +106,7 @@ namespace ClipShelf {
         [DllImport("user32.dll")] public static extern bool AddClipboardFormatListener(IntPtr h);
         [DllImport("user32.dll")] public static extern bool RemoveClipboardFormatListener(IntPtr h);
         [DllImport("user32.dll")] public static extern uint GetClipboardSequenceNumber();
+        [DllImport("user32.dll")] public static extern int CountClipboardFormats();
         [DllImport("user32.dll")] public static extern bool RegisterHotKey(IntPtr h, int id, uint mods, uint key);
         [DllImport("user32.dll")] public static extern bool UnregisterHotKey(IntPtr h, int id);
         [DllImport("user32.dll")] public static extern uint RegisterWindowMessage(string name);
@@ -262,6 +263,13 @@ namespace ClipShelf {
         readonly RadioButton textOnly = new RadioButton { Text = "文字" };
         readonly RadioButton picturesOnly = new RadioButton { Text = "图片" };
         readonly Label status = new Label();
+        readonly Label current = new Label {
+            Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true,
+            UseMnemonic = false, Text = "正在读取…", AccessibleName = "当前剪贴板内容"
+        };
+        readonly PictureBox currentImage = new PictureBox {
+            Dock = DockStyle.Left, Width = 100, SizeMode = PictureBoxSizeMode.CenterImage, Visible = false
+        };
         readonly Label usage = new Label { Dock = DockStyle.Left, Width = 165, TextAlign = ContentAlignment.MiddleLeft };
         readonly TextBox location = new TextBox { ReadOnly = true, Dock = DockStyle.Fill, AccessibleName = "历史存储位置" };
         readonly Label count = new Label();
@@ -287,9 +295,9 @@ namespace ClipShelf {
             BackColor = Color.FromArgb(246,248,247); ForeColor = ink;
             StartPosition = FormStartPosition.CenterScreen;
             AutoScaleMode = AutoScaleMode.Dpi;
-            ClientSize = new Size(730, 582); MinimumSize = new Size(700, 430);
-            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(18), RowCount = 5, ColumnCount = 1 };
-            foreach (int height in new[]{54,48,0,46,38}) layout.RowStyles.Add(height == 0 ? new RowStyle(SizeType.Percent,100) : new RowStyle(SizeType.Absolute,height));
+            ClientSize = new Size(730, 642); MinimumSize = new Size(700, 460);
+            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(18), RowCount = 6, ColumnCount = 1 };
+            foreach (int height in new[]{54,60,48,0,46,38}) layout.RowStyles.Add(height == 0 ? new RowStyle(SizeType.Percent,100) : new RowStyle(SizeType.Absolute,height));
             Controls.Add(layout);
             var head = new Panel { Dock = DockStyle.Fill };
             var heading = new Label { Text = Text, Font = titleFont, AutoSize = true, Location = new Point(0,5) };
@@ -307,6 +315,12 @@ namespace ClipShelf {
             searchBar.Controls.Add(heading);
             head.Controls.Add(searchBar);
             head.Controls.Add(settings); head.Controls.Add(clear); layout.Controls.Add(head,0,0);
+            var clipboardBar = new Panel { Dock = DockStyle.Fill, Padding = new Padding(12, 5, 12, 5),
+                BackColor = Color.FromArgb(224, 242, 236) };
+            var caption = new Label { Text = "当前剪贴板", ForeColor = Color.FromArgb(15, 105, 88),
+                Dock = DockStyle.Left, Width = 94, TextAlign = ContentAlignment.MiddleLeft };
+            clipboardBar.Controls.AddRange(new Control[] { current, currentImage, caption });
+            layout.Controls.Add(clipboardBar, 0, 1);
             var filters = new FlowLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(0,7,0,0), WrapContents = false };
             scope.DropDownStyle = ComboBoxStyle.DropDownList; scope.Width = 104;
             scope.Items.AddRange(new object[]{"全部日期","指定日期"}); scope.SelectedIndex = 0;
@@ -332,7 +346,7 @@ namespace ClipShelf {
                     RefreshRows();
                 };
             }
-            layout.Controls.Add(filters,0,1);
+            layout.Controls.Add(filters,0,2);
             list.Dock = DockStyle.Fill; list.DrawMode = DrawMode.OwnerDrawFixed; list.ItemHeight = 76;
             list.BorderStyle = BorderStyle.None; list.IntegralHeight = false; list.DrawItem += Draw;
             list.MouseClick += RowClicked;
@@ -341,21 +355,21 @@ namespace ClipShelf {
             list.KeyDown += delegate(object o, KeyEventArgs a) { if (a.KeyCode == Keys.Enter) {a.SuppressKeyPress=true; CopySelected();} };
             var body = new Panel {Dock=DockStyle.Fill, BackColor=Color.White}; body.Controls.Add(list);
             empty.TextAlign = ContentAlignment.MiddleCenter; empty.Dock = DockStyle.Fill; empty.ForeColor = muted;
-            body.Controls.Add(empty); layout.Controls.Add(body,0,2);
+            body.Controls.Add(empty); layout.Controls.Add(body,0,3);
             var foot = new Panel {Dock=DockStyle.Fill, Padding=new Padding(0,8,0,0)};
             var nav = new FlowLayoutPanel {AutoSize=true, Dock=DockStyle.Right, WrapContents=false};
             prev.Text="上一页"; next.Text="下一页"; prev.AutoSize=next.AutoSize=true;
             count.AutoSize=true; count.UseCompatibleTextRendering = true; count.Margin = new Padding(4,7,4,0);
             nav.Controls.Add(prev); nav.Controls.Add(count); nav.Controls.Add(next);
             status.Dock=DockStyle.Fill; status.TextAlign=ContentAlignment.MiddleLeft; status.AutoEllipsis=true; status.ForeColor=muted;
-            foot.Controls.Add(status); foot.Controls.Add(nav); layout.Controls.Add(foot,0,3);
+            foot.Controls.Add(status); foot.Controls.Add(nav); layout.Controls.Add(foot,0,4);
             var storageBar = new Panel { Dock = DockStyle.Fill };
             var change = new Button { Dock = DockStyle.Right, Text = "更改位置…", Width = 105 };
             change.Click += delegate { ChangeFolder(); };
             var pathPanel = new Panel { Dock = DockStyle.Fill, Padding = new Padding(0, 4, 8, 0) };
             pathPanel.Controls.Add(location);
             storageBar.Controls.AddRange(new Control[] { pathPanel, usage, change });
-            layout.Controls.Add(storageBar, 0, 4);
+            layout.Controls.Add(storageBar, 0, 5);
             prev.Click += delegate {page--; RefreshRows();}; next.Click += delegate {page++; RefreshRows();};
             scope.SelectedIndexChanged += delegate { date.Enabled=scope.SelectedIndex==1; page=0; RefreshRows(); };
             date.ValueChanged += delegate {page=0; RefreshRows();};
@@ -539,7 +553,10 @@ namespace ClipShelf {
                         Clipboard.SetDataObject(data,true,6,45);
                     }
                 } else { data.SetText(File.ReadAllText(p.Entry.Path),TextDataFormat.UnicodeText); Clipboard.SetDataObject(data,true,6,45); }
-                handled=Native.GetClipboardSequenceNumber(); retry.Stop(); status.Text="已复制到剪贴板";
+                handled=Native.GetClipboardSequenceNumber();
+                attempts=0;
+                CaptureClipboard();
+                status.Text="已复制到剪贴板";
             } catch(Exception ex){Error(ex);}
         }
         void ClearHistory() {
@@ -612,26 +629,71 @@ namespace ClipShelf {
                 RefreshRows();
             }
         }
+        void DisplayCurrent(string description, Image image = null) {
+            var old = currentImage.Image;
+            currentImage.Image = null;
+            if (old != null) old.Dispose();
+            currentImage.Visible = image != null;
+            current.Text = description;
+            if (image == null) return;
+            double scale = Math.Min(1, Math.Min(90.0 / image.Width, 42.0 / image.Height));
+            currentImage.Image = new Bitmap(image, Math.Max(1, (int)(image.Width * scale)),
+                Math.Max(1, (int)(image.Height * scale)));
+        }
+        bool ReadClipboard(IDataObject data, bool save) {
+            if (data == null) {
+                if (Native.CountClipboardFormats() != 0) throw new ExternalException("剪贴板暂时不可用");
+                DisplayCurrent("空");
+                return false;
+            }
+            if (data.GetDataPresent("ExcludeClipboardContentFromMonitorProcessing", false)) {
+                DisplayCurrent("受保护的内容，已隐藏");
+                return false;
+            }
+            var files = data.GetData(DataFormats.FileDrop, false) as string[];
+            if (files != null && files.Length > 0) {
+                DisplayCurrent("文件  ·  " + Path.GetFileName(files[0]) +
+                    (files.Length > 1 ? "  等 " + files.Length + " 项" : ""));
+                return false;
+            }
+            var png = data.GetData("PNG", false) as Stream;
+            if (png != null || data.GetDataPresent(DataFormats.Bitmap)) {
+                if (png != null && png.CanSeek) png.Position = 0;
+                using (var img = png != null ? Image.FromStream(png) : (Image)data.GetData(DataFormats.Bitmap)) {
+                    if (img == null) throw new ExternalException("暂时无法读取图片");
+                    DisplayCurrent("图片  ·  " + img.Width + " × " + img.Height, img);
+                    if (save) archive.Save(true, s => img.Save(s, ImageFormat.Png));
+                }
+                return save;
+            }
+            var value = data.GetData(DataFormats.UnicodeText) as string;
+            if (!string.IsNullOrEmpty(value)) {
+                string sample = value.Length > 360 ? value.Substring(0, 360) + "…" : value;
+                sample = sample.Replace('\r',' ').Replace('\n',' ').Replace('\t',' ').Trim();
+                DisplayCurrent("文字  ·  " + (sample.Length == 0 ? "（空白文字）" : sample));
+                if (save) archive.Save(false, s => {
+                    byte[] bytes = Encoding.UTF8.GetBytes(value);
+                    s.Write(bytes, 0, bytes.Length);
+                });
+                return save;
+            }
+            DisplayCurrent(data.GetFormats(false).Length == 0 ? "空" : "其他格式，无法预览");
+            return false;
+        }
         void CaptureClipboard() {
             retry.Stop();
-            uint seq=Native.GetClipboardSequenceNumber(); if(seq==handled)return;
+            uint seq = Native.GetClipboardSequenceNumber();
             try {
-                var data=Clipboard.GetDataObject(); if(data==null)throw new ExternalException("剪贴板暂时不可用");
-                if(data.GetDataPresent("ExcludeClipboardContentFromMonitorProcessing",false)) {handled=seq;return;}
-                var pngData=data.GetDataPresent("PNG",false) ? data.GetData("PNG",false) as Stream : null;
-                if(pngData!=null) {
-                    var stream=pngData;
-                    if(stream.CanSeek)stream.Position=0;
-                    using(var img=Image.FromStream(stream)) archive.Save(true,s=>img.Save(s,ImageFormat.Png));
-                } else if(data.GetDataPresent(DataFormats.Bitmap)){
-                    using(var img=(Image)data.GetData(DataFormats.Bitmap)) archive.Save(true,s=>img.Save(s,ImageFormat.Png));
-                } else if(data.GetDataPresent(DataFormats.UnicodeText)) {
-                    var value=data.GetData(DataFormats.UnicodeText) as string;
-                    if(!string.IsNullOrEmpty(value))archive.Save(false,s=>{byte[] bytes=Encoding.UTF8.GetBytes(value);s.Write(bytes,0,bytes.Length);});
-                } else {handled=seq;return;}
-                handled=seq; if (Visible) RunSearch();
-            } catch(ExternalException ex){if(++attempts<10)retry.Start();else Error(ex);}
-            catch(Exception ex){Error(ex);}
+                bool added = ReadClipboard(Clipboard.GetDataObject(), seq != handled);
+                handled = seq;
+                if (added && Visible) RunSearch();
+            } catch (ExternalException) {
+                DisplayCurrent("暂时无法读取剪贴板");
+                if (++attempts < 10) retry.Start();
+            } catch (Exception ex) {
+                DisplayCurrent("无法读取或保存剪贴板内容");
+                Error(ex);
+            }
         }
         bool RegisterShortcut(Keys value, int id) {
             uint mods = 0x4000; // MOD_NOREPEAT
@@ -684,6 +746,7 @@ namespace ClipShelf {
         }        protected override void OnHandleCreated(EventArgs e){
             base.OnHandleCreated(e); handled=Native.GetClipboardSequenceNumber();
             listener=Native.AddClipboardFormatListener(Handle); hotkey=RegisterShortcut(shortcut,hotkeyId);
+            BeginInvoke(new Action(CaptureClipboard));
             status.Text=!listener ? "无法监听剪贴板" : hotkey ? ShortcutBox.Describe(shortcut) + " 查看历史" : "快捷键被占用，可双击托盘图标";
         }
         protected override void OnHandleDestroyed(EventArgs e){
@@ -709,6 +772,7 @@ namespace ClipShelf {
             if(!exiting && e.CloseReason==CloseReason.UserClosing){e.Cancel=true; Hide();}base.OnFormClosing(e);
         }
         protected override void Dispose(bool disposing){
+            if (disposing && currentImage.Image != null) currentImage.Image.Dispose();
             if (disposing && pendingSearch != null) pendingSearch.Cancel();
             if(disposing){tray.Visible=false;tray.Dispose();retry.Dispose();foreach(Preview p in list.Items)p.Dispose();titleFont.Dispose();metaFont.Dispose();}
             base.Dispose(disposing);
